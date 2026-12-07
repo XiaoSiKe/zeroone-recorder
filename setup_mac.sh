@@ -66,7 +66,7 @@ EOF
 
 # 新版 macOS Gatekeeper 要求 .app 的可执行文件为原生二进制，优先编译 launcher.c
 if command -v clang >/dev/null 2>&1; then
-  clang -O2 -o "$APP_DIR/MacOS/launcher" "$PROJECT_DIR/launcher.c"
+  clang -O2 -DPROJECT_DIR="\"$PROJECT_DIR\"" -o "$APP_DIR/MacOS/launcher" "$PROJECT_DIR/launcher.c"
 else
   echo "⚠️ 未找到 clang，回退为脚本启动器（部分新版系统可能无法直接双击打开）"
   cat > "$APP_DIR/MacOS/launcher" <<EOF

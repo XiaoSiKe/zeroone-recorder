@@ -60,6 +60,44 @@ from ui_widgets import (
 SINGLE_INSTANCE_KEY = "zeroone_recorder_stt_v1"
 
 
+def _macos_activate_early() -> None:
+    """macOS 26 上，菜单栏应用若在激活前创建窗口，窗口永远不会被排入屏幕。
+    必须在 QApplication 创建后、任何窗口 show 之前激活应用。"""
+    if sys.platform != "darwin":
+        return
+    try:
+        from AppKit import NSApp
+
+        NSApp().setActivationPolicy_(1)  # Accessory：不占用 Dock
+        NSApp().activateIgnoringOtherApps_(True)
+    except Exception:
+        pass
+
+
+def _macos_show_window_fix(activate: bool = False) -> None:
+    """macOS 菜单栏应用（LSUIElement）的窗口有时不会被窗口服务器排入屏幕：
+    用原生 API 让窗口跨 Space 显示并强制置前；activate=True 时顺带激活一次应用。"""
+    if sys.platform != "darwin":
+        return
+    try:
+        from AppKit import NSApp, NSWindowCollectionBehaviorCanJoinAllSpaces
+
+        ns_app = NSApp()
+        ns_app.setActivationPolicy_(1)  # Accessory：不占用 Dock
+        if activate:
+            ns_app.activateIgnoringOtherApps_(True)
+        for w in ns_app.windows():
+            w.setHidesOnDeactivate_(False)  # 失焦不隐藏
+            w.setCollectionBehavior_(
+                w.collectionBehavior() | NSWindowCollectionBehaviorCanJoinAllSpaces
+            )
+            if w.isVisible():
+                w.setLevel_(3)  # NSFloatingWindowLevel：悬浮层级
+                w.orderFrontRegardless()
+    except Exception:
+        pass
+
+
 def join_transcript(base: str, extra: str) -> str:
     base_clean = base.strip()
     extra_clean = extra.strip()
@@ -147,6 +185,8 @@ class FloatingVoiceApp(QObject):
         self._restore_orb_position()
 
         self._orb.show()
+        # 延迟执行：等待 Qt 创建出原生 NSWindow 后再修正窗口状态
+        QTimer.singleShot(300, lambda: _macos_show_window_fix(activate=True))
         self._start_model_load()
 
     def _connect_signals(self) -> None:
@@ -232,6 +272,7 @@ class FloatingVoiceApp(QObject):
     def _ensure_visible(self) -> None:
         if self._quitting:
             return
+        _macos_show_window_fix()
         if not self._orb.isVisible() and not self._panel.isVisible():
             self._orb.show()
             self._orb.raise_()
@@ -369,6 +410,7 @@ class FloatingVoiceApp(QObject):
         self._panel.showNormal()
         self._panel.raise_()
         self._panel.activateWindow()
+        _macos_show_window_fix()
 
     def collapse_to_orb(self) -> None:
         if self._recorder.is_recording:
@@ -376,6 +418,7 @@ class FloatingVoiceApp(QObject):
         self._panel.hide()
         self._orb.show()
         self._orb.raise_()
+        _macos_show_window_fix()
 
     def _on_mic_selected(self, device_name: Optional[str]) -> None:
         self._cfg["device_name"] = device_name
@@ -633,6 +676,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)
+    _macos_activate_early()
 
     # Single-instance check: if already running, wake the existing window and exit
     probe = QLocalSocket()

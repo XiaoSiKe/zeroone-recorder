@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import sys
 from typing import Optional
 
 from PySide6.QtCore import (
@@ -124,6 +125,15 @@ def create_stop_button_icon(color: str = "#FFFFFF", size: int = 16) -> QIcon:
     painter.drawRoundedRect(QRectF(inset, inset, size - inset * 2, size - inset * 2), 2.5, 2.5)
     painter.end()
     return QIcon(pixmap)
+
+
+def _floating_window_flags() -> Qt.WindowType:
+    """macOS 上 Qt.Tool 工具窗口在应用未激活时会被系统隐藏（LSUIElement 应用几乎永不激活），
+    因此 macOS 使用普通 Window 标志 + 置顶 + 无边框，保证悬浮窗始终可见。"""
+    flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+    if sys.platform == "darwin":
+        return flags | Qt.WindowType.Window
+    return flags | Qt.WindowType.Tool
 
 
 def _menu_style(font_size: float = 12.5) -> str:
@@ -289,13 +299,10 @@ class FloatingOrbWidget(QWidget):
     CANVAS_SIZE = 74
 
     def __init__(self) -> None:
-        super().__init__(
-            None,
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.Tool,
-        )
+        super().__init__(None, _floating_window_flags())
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        # macOS: 防止工具窗口在应用失去焦点时被系统隐藏
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
         self.setFixedSize(self.CANVAS_SIZE, self.CANVAS_SIZE)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setToolTip("零一录音 · 点击展开 · 按住拖动位置")
@@ -470,7 +477,7 @@ class FloatingOrbWidget(QWidget):
         else:
             bg = QColor("#111111")
             glyph_color = QColor("#FFFFFF")
-            border = QPen(QColor(255, 255, 255, 100), 1.3)
+            border = QPen(QColor(255, 255, 255, 170), 1.5)
 
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(bg)
@@ -674,13 +681,10 @@ class ExpandedPanelWidget(QWidget):
     CORNER_RADIUS = 18
 
     def __init__(self) -> None:
-        super().__init__(
-            None,
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.Tool,
-        )
+        super().__init__(None, _floating_window_flags())
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        # macOS: 防止工具窗口在应用失去焦点时被系统隐藏
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
 
         self._dragging = False
         self._allow_close = False

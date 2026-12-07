@@ -668,6 +668,8 @@ class FloatingVoiceApp(QObject):
         self._orb.close()
         self._panel.close()
         self._tray.hide()
+        # 兜底：若 1.5 秒内事件循环未能正常退出（如后台线程阻塞），强制结束进程
+        QTimer.singleShot(1500, lambda: os._exit(0))
         self._app.quit()
 
 
@@ -678,15 +680,19 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     _macos_activate_early()
 
-    # Single-instance check: if already running, wake the existing window and exit
+    # Single-instance check: wake the existing instance only after it ACKs.
+    # 旧实例若已卡死/无响应（其窗口不可见），等待 1.2s 无 ACK 后由本实例接管，
+    # 避免「双击应用永远没反应」的僵死状态。
     probe = QLocalSocket()
     probe.connectToServer(SINGLE_INSTANCE_KEY)
-    if probe.waitForConnected(200):
+    if probe.waitForConnected(300):
         probe.write(b"RAISE")
         probe.flush()
-        probe.waitForBytesWritten(200)
-        probe.disconnectFromServer()
-        return 0
+        if probe.waitForReadyRead(1200):
+            probe.readAll()
+            probe.disconnectFromServer()
+            return 0
+        probe.abort()
 
     QLocalServer.removeServer(SINGLE_INSTANCE_KEY)
     server = QLocalServer()
@@ -698,7 +704,11 @@ def main() -> int:
         sock = server.nextPendingConnection()
         if sock is not None:
             sock.readyRead.connect(lambda: sock.readAll())
-            sock.close()
+            # 先回 ACK，再唤起窗口：让新实例确认旧实例存活后才退出
+            sock.write(b"OK")
+            sock.flush()
+            sock.waitForBytesWritten(500)
+            sock.disconnectFromServer()
         controller.bring_to_front()
 
     server.newConnection.connect(_on_new_instance)

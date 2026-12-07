@@ -29,7 +29,6 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
-    QRadialGradient,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -440,16 +439,9 @@ class FloatingOrbWidget(QWidget):
         cy = self.height() / 2.0
         r = self.ORB_DIAMETER / 2.0
 
-        # Soft painted elevation shadow (rounded-square tile)
+        # Rounded-square tile geometry
         tile = self.ORB_DIAMETER
         radius = tile * 0.26
-        shadow_grad = QRadialGradient(QPointF(cx, cy + 3.0), r + 9.0)
-        shadow_grad.setColorAt(0.0, QColor(0, 0, 0, 90))
-        shadow_grad.setColorAt(0.68, QColor(0, 0, 0, 38))
-        shadow_grad.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(shadow_grad)
-        painter.drawEllipse(QPointF(cx, cy + 3.0), r + 9.0, r + 9.0)
 
         # Recording pulse ring (monochrome, rounded-square outline)
         if self._recording:

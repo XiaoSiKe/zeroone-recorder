@@ -1,0 +1,4 @@
+PySide6-Essentials>=6.7.0
+sherpa-onnx>=1.10.0
+sounddevice>=0.4.6
+numpy>=1.26.0

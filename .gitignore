@@ -1,0 +1,16 @@
+# 运行环境
+.venv/
+__pycache__/
+*.pyc
+
+# 模型与录音数据
+models/
+录音/
+
+# 生成的应用包
+零一录音.app/
+
+# 个人配置与日志
+config.json
+app_error.log
+.DS_Store

@@ -1,32 +1,47 @@
 #!/bin/bash
 # 零一录音 · macOS 一键安装脚本
 # 自动完成：创建虚拟环境 → 安装依赖 → 下载离线语音模型 → 生成「零一录音.app」
-set -e
+set -eu
 cd "$(dirname "$0")"
+command -v clang >/dev/null || { echo "请先运行 xcode-select --install"; exit 1; }
 
-echo "==> 检查 Python 3 ..."
-PYTHON_BIN="$(command -v python3 || true)"
-if [ -z "$PYTHON_BIN" ]; then
-  echo "未找到 python3。请先安装 Command Line Tools（xcode-select --install）或 python.org 的 Python 3.10+。"
-  exit 1
+valid_python() {
+  [ -x "$1" ] && "$1" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null
+}
+
+PY=".venv/bin/python"
+if ! valid_python "$PY"; then
+  candidate="${PYTHON_BIN:-$(command -v python3 || true)}"
+  if ! valid_python "$candidate" && command -v uv >/dev/null; then
+    candidate="$(uv python find 3.12 --managed-python 2>/dev/null || true)"
+  fi
+  if ! valid_python "$candidate"; then
+    echo "请安装 Python 3.10+（建议 3.12），或通过 PYTHON_BIN 指定解释器。"
+    exit 1
+  fi
+  if [ -d .venv ]; then
+    mv .venv ".venv.backup-$(date +%Y%m%d%H%M%S)"
+  fi
+  "$candidate" -m venv .venv
 fi
 
-VENV_DIR=".venv"
-if [ ! -d "$VENV_DIR" ]; then
-  echo "==> 创建虚拟环境 ..."
-  "$PYTHON_BIN" -m venv "$VENV_DIR"
-fi
-
-PY="$VENV_DIR/bin/python"
-echo "==> 安装依赖 ..."
-"$PY" -m pip install --upgrade pip -q
+echo "==> 检查依赖、Python 动态库和本地模型 ..."
 "$PY" -m pip install -r requirements.txt
+"$PY" - <<'PYTHON'
+import sysconfig
+from pathlib import Path
+from asr_engine import ensure_model_downloaded
+from AVFoundation import AVCaptureDevice
+import sounddevice, PySide6, AppKit
 
-echo "==> 检查 SenseVoice 离线语音模型 ..."
-if ! ls models/*/model*.onnx >/dev/null 2>&1; then
-  echo "==> 首次使用需下载模型（约 230MB，请耐心等待）..."
-  "$PY" -c "from asr_engine import ensure_model_downloaded; ensure_model_downloaded(); print('模型就绪')"
-fi
+lib = Path(sysconfig.get_config_var("LIBDIR")) / sysconfig.get_config_var("LDLIBRARY")
+if not lib.is_file():
+    raise SystemExit(f"未找到 Python 动态库 {lib}，请使用带动态库的 Python 3.12")
+link = Path(".venv/lib/libpython-launcher.dylib")
+link.unlink(missing_ok=True)
+link.symlink_to(lib.resolve())
+ensure_model_downloaded()
+PYTHON
 
 echo "==> 生成「零一录音.app」..."
 PROJECT_DIR="$(pwd)"
@@ -45,9 +60,9 @@ cat > "$APP_DIR/Info.plist" <<EOF
     <key>CFBundleIdentifier</key>
     <string>com.zeroone.recorder</string>
     <key>CFBundleVersion</key>
-    <string>1.0</string>
+    <string>1.1.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>1.1.0</string>
     <key>CFBundleExecutable</key>
     <string>launcher</string>
     <key>CFBundlePackageType</key>
@@ -64,21 +79,13 @@ cat > "$APP_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-# 新版 macOS Gatekeeper 要求 .app 的可执行文件为原生二进制，优先编译 launcher.c
-if command -v clang >/dev/null 2>&1; then
-  clang -O2 -DPROJECT_DIR="\"$PROJECT_DIR\"" -o "$APP_DIR/MacOS/launcher" "$PROJECT_DIR/launcher.c"
-else
-  echo "⚠️ 未找到 clang，回退为脚本启动器（部分新版系统可能无法直接双击打开）"
-  cat > "$APP_DIR/MacOS/launcher" <<EOF
-#!/bin/bash
-cd "$PROJECT_DIR"
-exec "$PROJECT_DIR/$VENV_DIR/bin/python" "$PROJECT_DIR/main.py"
-EOF
-fi
-chmod +x "$APP_DIR/MacOS/launcher"
+clang -Wall -O2 -DPROJECT_DIR="\"$PROJECT_DIR\"" -o "$APP_DIR/MacOS/launcher" "$PROJECT_DIR/launcher.c"
+codesign --force --sign - "$PROJECT_DIR/零一录音.app"
+codesign --verify --strict "$PROJECT_DIR/零一录音.app"
+"$APP_DIR/MacOS/launcher" --check-install
 
 echo ""
 echo "✅ 安装完成！"
 echo "   双击项目目录里的「零一录音.app」即可使用。"
-echo "   首次启动时系统会请求「麦克风」权限，请允许。"
+echo "   首次录音时系统会请求「麦克风」权限，请允许。"
 echo "   （本应用为菜单栏工具，不显示 Dock 图标；菜单栏右侧可找到它的图标。）"

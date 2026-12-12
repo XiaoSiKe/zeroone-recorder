@@ -14,12 +14,14 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QTimer,
+    QUrl,
     QVariantAnimation,
     Signal,
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtGui import (
     QAction,
+    QDesktopServices,
     QBrush,
     QColor,
     QCursor,
@@ -35,6 +37,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -761,9 +764,8 @@ class ExpandedPanelWidget(QWidget):
         self._collapse_btn.clicked.connect(self.collapse_requested.emit)
 
         header.addWidget(self._status_dot)
-        header.addWidget(self._status_label)
+        header.addWidget(self._status_label, 1)
         header.addWidget(self._level_bar)
-        header.addStretch(1)
         header.addWidget(self._record_btn)
         header.addWidget(self._mic_btn)
         header.addWidget(self._collapse_btn)
@@ -951,6 +953,8 @@ class ExpandedPanelWidget(QWidget):
         self._devices = devices
         self._selected_device_name = selected_name
         label = selected_name if selected_name else "系统默认麦克风"
+        if selected_name and all(name != selected_name for name, _ in devices):
+            label += "，已断开"
         self._mic_btn.setToolTip(f"切换麦克风（当前：{label}）")
 
     def _open_mic_menu(self) -> None:
@@ -987,18 +991,44 @@ class ExpandedPanelWidget(QWidget):
             self._status_label.setText("正在加载中文语音模型…")
             self._speak_btn.setEnabled(False)
 
-    def set_recording_state(self, recording: bool, elapsed_sec: float = 0.0, level: float = 0.0) -> None:
+    def offer_mic_settings(self) -> None:
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("麦克风权限")
+        dialog.setText("请允许「零一录音」使用麦克风")
+        dialog.setInformativeText("在系统设置的「隐私与安全性 → 麦克风」中打开权限，再重新开始。")
+        settings = dialog.addButton("打开系统设置", QMessageBox.ButtonRole.AcceptRole)
+        dialog.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        dialog.exec()
+        if dialog.clickedButton() is settings:
+            QDesktopServices.openUrl(QUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"))
+
+    def set_input_level(self, level: float, warning: str) -> None:
+        self._level_bar.set_state(True, level)
+        if not self._busy and not self._notice_timer.isActive():
+            label = warning or "正在录音"
+            if label != self._status_label.text():
+                self._status_label.setText(label)
+                self._set_dot_color("#111111", hollow=bool(warning))
+
+    def set_recording_state(self, recording: bool, elapsed_sec: float = 0.0,
+                            level: float = 0.0, warning: str = "") -> None:
+        changed = recording != self._recording
         self._recording = recording
+        self._mic_btn.setEnabled(not recording and not self._file_recording)
+        self._level_bar.set_state(recording, level)
+        if recording:
+            mins, secs = divmod(int(elapsed_sec), 60)
+            label = warning or f"正在聆听 {mins:02d}:{secs:02d}"
+            if self._status_label.text() != label and (changed or not self._notice_timer.isActive()):
+                self._status_label.setText(label)
+                self._set_dot_color("#111111", hollow=bool(warning))
+        if not changed:
+            return
+        self._notice_timer.stop()
         self._speak_btn.setProperty("recording", "true" if recording else "false")
         self._speak_btn.style().unpolish(self._speak_btn)
         self._speak_btn.style().polish(self._speak_btn)
-        self._level_bar.set_state(recording, level)
-
         if recording:
-            mins = int(elapsed_sec) // 60
-            secs = int(elapsed_sec) % 60
-            self._set_dot_color("#111111")
-            self._status_label.setText(f"正在聆听 {mins:02d}:{secs:02d}")
             self._speak_btn.setIcon(self._stop_icon_black)
             self._speak_btn.setIconSize(QSize(14, 14))
             self._speak_btn.setText(" 停止说话")
@@ -1033,7 +1063,12 @@ class ExpandedPanelWidget(QWidget):
         self._record_btn.setVisible(enabled)
 
     def set_file_recording_state(self, recording: bool, elapsed_sec: float = 0.0) -> None:
+        if self._file_recording != recording:
+            self._notice_timer.stop()
         self._file_recording = recording
+        self._mic_btn.setEnabled(not recording and not self._recording)
+        if not recording and not self._recording:
+            self._level_bar.set_state(False, 0.0)
         self._record_btn.set_recording_state(recording, elapsed_sec)
 
     def show_temp_notice(self, message: str) -> None:
@@ -1052,6 +1087,8 @@ class ExpandedPanelWidget(QWidget):
         self._notice_timer.stop()
         self._set_dot_color("#111111", hollow=True)
         self._status_label.setText(message)
+        if self._recording or self._file_recording:
+            self._notice_timer.start()
 
     def _on_text_changed(self) -> None:
         if not self._updating_programmatically:

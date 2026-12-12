@@ -14,3 +14,4 @@ models/
 config.json
 app_error.log
 .DS_Store
+.venv.backup-*/

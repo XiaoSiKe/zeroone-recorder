@@ -1,55 +1,53 @@
-// 零一录音 macOS 原生启动器
-// 作用：定位项目目录，然后 exec 虚拟环境中的 python 运行 main.py
-// 优先使用编译期写入的绝对路径（.app 可随意移动），找不到再按 .app 相对位置解析。
-// 新版 macOS Gatekeeper 不允许 .app 的可执行文件是纯脚本，故用原生二进制。
+// 保留应用进程和 Info.plist，让麦克风授权归属「零一录音」。
+#include <dlfcn.h>
+#include <limits.h>
 #include <mach-o/dyld.h>
-#include <libgen.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #ifndef PROJECT_DIR
 #define PROJECT_DIR ""
 #endif
 
-static int try_exec(const char *project_dir) {
-    char python_path[8192];
-    char main_path[8192];
-    snprintf(python_path, sizeof(python_path), "%s/.venv/bin/python", project_dir);
-    snprintf(main_path, sizeof(main_path), "%s/main.py", project_dir);
-    if (access(python_path, X_OK) != 0 || access(main_path, R_OK) != 0) {
-        return 0;
-    }
-    chdir(project_dir);
-    execl(python_path, python_path, main_path, (char *)NULL);
-    return 1;
+static int enter_project(const char *dir) {
+    return dir && *dir && chdir(dir) == 0 && access("main.py", R_OK) == 0 &&
+           access(".venv/lib/libpython-launcher.dylib", R_OK) == 0;
 }
 
-int main(void) {
-    // 1) 编译期写入的绝对路径（.app 移到任何位置都能找到项目）
-    if (PROJECT_DIR[0] != '\0' && try_exec(PROJECT_DIR)) {
-        return 0;
+int main(int argc, char **argv) {
+    if (!enter_project(PROJECT_DIR)) {
+        char exe[PATH_MAX], resolved[PATH_MAX];
+        uint32_t size = sizeof(exe);
+        if (_NSGetExecutablePath(exe, &size) || !realpath(exe, resolved)) return 1;
+        for (int i = 0; i < 4; ++i) {
+            char *slash = strrchr(resolved, '/');
+            if (!slash) return 1;
+            *slash = '\0';
+        }
+        if (!enter_project(resolved)) {
+            fprintf(stderr, "找不到运行环境，请在项目中重新运行 bash setup_mac.sh\n");
+            return 1;
+        }
     }
 
-    // 2) 回退：按 .app 所在位置向上解析项目目录
-    char exe[4096];
-    uint32_t size = sizeof(exe);
-    if (_NSGetExecutablePath(exe, &size) != 0) {
+    void *lib = dlopen("./.venv/lib/libpython-launcher.dylib", RTLD_NOW | RTLD_GLOBAL);
+    int (*python_main)(int, char **) = lib ? dlsym(lib, "Py_BytesMain") : NULL;
+    if (!python_main) {
+        fprintf(stderr, "无法加载 Python: %s\n", dlerror());
         return 1;
     }
-    char *resolved = realpath(exe, NULL);
-    if (resolved == NULL) {
+    char *python = NULL;
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof(cwd)) || asprintf(&python, "%s/.venv/bin/python", cwd) < 0)
         return 1;
-    }
-    // resolved = <项目目录>/<应用名>.app/Contents/MacOS/launcher
-    char *macos_dir = dirname(resolved);           // .../Contents/MacOS
-    char *contents_dir = dirname(macos_dir);       // .../Contents
-    char *app_dir = dirname(contents_dir);         // .../*.app
-    char *project_dir = dirname(app_dir);          // 项目目录
-
-    if (try_exec(project_dir)) {
-        return 0;
-    }
-    perror("启动失败");
-    return 1;
+    unsetenv("__PYVENV_LAUNCHER__");
+    char **args = calloc(argc + 4, sizeof(char *));
+    if (!args) return 1;
+    args[0] = python;
+    args[1] = "-E";
+    args[2] = "main.py";
+    for (int i = 1; i < argc; ++i) args[i + 2] = argv[i];
+    return python_main(argc + 2, args);
 }

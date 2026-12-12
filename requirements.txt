@@ -3,3 +3,4 @@ sherpa-onnx>=1.10.0
 sounddevice>=0.4.6
 numpy>=1.26.0
 pyobjc-framework-Cocoa>=11.0; sys_platform == "darwin"
+pyobjc-framework-AVFoundation>=11.0; sys_platform == "darwin"
